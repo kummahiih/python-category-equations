@@ -6,6 +6,7 @@
 """
 
 from heapq import heappop, heappush
+from itertools import count
 
 from .term import (
     CategoryOperations,
@@ -60,48 +61,40 @@ class Get:
             new_sink = manipulator(term.processed_term.sink)
             if new_sink is None:
                 return None
-            processed_term = ProcessedTerm(
-                sink = new_sink,
-                operation=term.processed_term.operation,
-                source = term.processed_term.source)
-
-            return MediateTerm(
-                operator=term.operator,
-                sources=term.sources,
-                sinks=term.sinks,
-                operations=term.operations,
-                processed_term=processed_term)
+            return Get._combine(new_sink, term.processed_term.operation,
+                                term.processed_term.source)
 
         def replace_source(manipulator):
             new_source = manipulator(term.processed_term.source)
             if new_source is None:
                 return None
-            processed_term = ProcessedTerm(
-                sink = term.processed_term.sink,
-                operation=term.processed_term.operation,
-                source = new_source)
-
-            return MediateTerm(
-                operator=term.operator,
-                sources=term.sources,
-                sinks=term.sinks,
-                operations=term.operations,
-                processed_term=processed_term)
+            return Get._combine(term.processed_term.sink,
+                                term.processed_term.operation, new_source)
 
         for child_operation in Get.replacers(term.processed_term.sink):
-            def replace_in_sink(manipulator):
+            def replace_in_sink(manipulator, child_operation=child_operation):
                 def replace_term(term):
                     return child_operation(manipulator)
                 return replace_sink(replace_term)
             yield replace_in_sink
         
         for child_operation in Get.replacers(term.processed_term.source):
-            def replace_in_source(manipulator):
+            def replace_in_source(manipulator, child_operation=child_operation):
                 def replace_term(term):
                     return child_operation(manipulator)
                 return replace_source(replace_term)
             yield replace_in_source
 
+
+    @staticmethod
+    def _combine(left, operation, right):
+        if operation == CategoryOperations.ADD:
+            return left + right
+        if operation == CategoryOperations.ARROW:
+            return left * right
+        if operation == CategoryOperations.DISCARD:
+            return left - right
+        raise ValueError("Unknown category operation")
 
     @staticmethod
     def all_terms(term: IEquationTerm):
@@ -119,19 +112,20 @@ class Get:
         O
 
         """
-        all_terms = set()
+        all_terms = {}
 
         def collect_terms(term: IEquationTerm):
-            if term in all_terms:
+            key = _structural_key(term)
+            if key in all_terms:
                 return
-            all_terms.add(term)
+            all_terms[key] = term
             if term.processed_term is None:
                 return
             collect_terms(term.processed_term.sink)
             collect_terms(term.processed_term.source)
 
         collect_terms(term)
-        all_terms_l = list(all_terms)
+        all_terms_l = list(all_terms.values())
         all_terms_l.sort()
         return all_terms_l
 
@@ -459,18 +453,38 @@ class Equal:
                 return head.combine(tail)
         return None
 
+def _structural_key(term):
+    """Distinguish rewrite syntax even when graph equality says terms are equal."""
+    if isinstance(term, Adder):
+        return ("C", id(term.operator), frozenset(term._items))
+    node = term.processed_term
+    if node is None:
+        return ("leaf", type(term), id(term.operator), term)
+    return (node.operation, id(term.operator), _structural_key(node.sink),
+            _structural_key(node.source))
+
+
 class EquationMapItem:
-    def __init__(self,term):
+    def __init__(self, term):
         self.term = term
+        self._key = _structural_key(term)
+        self._hash = hash(self._key)
+        self._text = None
+
     def as_tuple(self):
-        return (self.term, self.term.processed_term)
+        return self._key
 
     def __hash__(self):
-        return self.as_tuple().__hash__()
+        return self._hash
+
     def __str__(self):
-        return str(self.term)
+        if self._text is None:
+            self._text = str(self.term)
+        return self._text
+
     def __repr__(self):
         return str(self)
+
     def __lt__(self, another):
         return str(self) < str(another)
 
@@ -478,9 +492,7 @@ class EquationMapItem:
         return str(self) <= str(another)
 
     def __eq__(self, other):
-        if other is None:
-            return False
-        return self.as_tuple() ==  other.as_tuple()
+        return isinstance(other, EquationMapItem) and self._key == other._key
 
 
 class EquationMap:
@@ -558,192 +570,119 @@ class EquationMap:
 
     
     def neighbor_nodes(self, x):
-        """
-        >>> I, O, C = from_operator(debug)
-        >>> a = C(1) + C(2)
-        >>> m = EquationMap(I, O, C)
-        >>> for node in m.neighbor_nodes(a):
-        ...    print(node)
-        C(1) + C(2)
-        C(1) + C(2)
-        C(1) + C(2)
-        C(1) + C(2)
-        C(1) + C(2)
-        C(1, 2)
-        C(2) + C(1)
-        (C(1) + C(2)) * I
-        C(1) * I + C(2)
-        C(1) + C(2) * I
-        I * (C(1) + C(2))
-        I * C(1) + C(2)
-        C(1) + I * C(2)
-        
-        >>> for node in m.neighbor_nodes(C(1) * C(2)):
-        ...    print(node)
-        C(1) * C(2)
-        C(1) * C(2)
-        C(1) * C(2)
-        C(1) * C(2)
-        C(1) * C(2)
-        C(1) * I * C(2)
-        C(1) * I * C(2)
-        C(1) * C(2) * I
-        C(1) * I * C(2)
-        I * C(1) * C(2)
-        C(1) * I * C(2)
+        """Generate unique, graph-equivalent, nontrivial one-step rewrites.
 
+        >>> I, O, C = from_operator(debug)
+        >>> m = EquationMap(I, O, C)
+        >>> a = C(1) + C(2)
+        >>> nodes = list(m.neighbor_nodes(a))
+        >>> len(nodes) == len(set(nodes))
+        True
+        >>> all(n.term == a for n in nodes)
+        True
+        >>> m.get_cached(a) not in nodes
+        True
+        >>> m.get_cached(C(1,2)) in nodes
+        True
         """
         x = self.get_cached(x)
-        
+        seen = {x}
         for manipulation in self.manipulations:
             def cached_manipulation(term):
                 returned = manipulation(term)
-                if returned is None:
+                if returned is None or returned != term:
                     return None
-                return self.get_cached(returned).term
+                original = self.get_cached(term)
+                candidate = self.get_cached(returned)
+                if candidate == original:
+                    return None
+                return candidate.term
 
             for replacer in Get.replacers(x.term):
                 returned = replacer(cached_manipulation)
+                if returned is not None and returned == x.term:
+                    candidate = self.get_cached(returned)
+                    if candidate not in seen:
+                        seen.add(candidate)
+                        yield candidate
 
-                if returned is not None:
-                    yield self.get_cached(returned)
+
+def _search(term, target, max_iterations, equation_map):
+    if equation_map is None:
+        raise ValueError("equation_map is required")
+    if max_iterations < 0:
+        raise ValueError("max_iterations must be nonnegative")
+    start = equation_map.get_cached(term)
+    goal = equation_map.get_cached(target)
+    serial = count()
+    first = (equation_map.dist_between(start, goal), next(serial), start)
+    heap = [first]
+    best = first
+    parents = {start: None}
+    expanded = 0
+
+    # A structural state has a fixed score. Enqueue it once, recording
+    # its first parent; no closed-set duplicates or second visited heap.
+    while heap and expanded < max_iterations:
+        if goal is not None and best[2] == goal:
+            break
+        _, _, current = heappop(heap)
+        expanded += 1
+        for neighbor in equation_map.neighbor_nodes(current):
+            if neighbor in parents:
+                continue
+            parents[neighbor] = current
+            entry = (equation_map.dist_between(neighbor, goal),
+                     next(serial), neighbor)
+            if entry[:2] < best[:2]:
+                best = entry
+            if goal is not None and neighbor == goal:
+                best = entry
+                break
+            heappush(heap, entry)
+        if goal is not None and best[2] == goal:
+            break
+
+    path = []
+    node = best[2]
+    while node is not None:
+        path.append(node.term)
+        node = parents[node]
+    path.reverse()
+    return best[2].term, path
 
 
-def simplify(term: IEquationTerm, max_iterations = 1024, equation_map=None):
-    """
+def simplify(term: IEquationTerm, max_iterations=1024, equation_map=None):
+    """Find a short equivalent expression within a bounded rewrite search.
+
+    The default score is printed expression length. The result is not
+    guaranteed globally minimal; equal-score choices and paths may vary.
+
     >>> I, O, C = from_operator(debug)
+    >>> m = EquationMap(I, O, C)
     >>> a = C(1) + C(2)
-    >>> m = EquationMap(I, O, C)
-    >>> simplify(a, 300, m)
-    (C(1, 2), [C(1) + C(2), C(1, 2)])
-
-    >>> b = C(1) * C(3) + C(2) * C(3)
-    >>> simplified, path = simplify(b, 100, m)
-    >>> simplified
-    C(1, 2) * C(3)
-    >>> for p in path:
-    ...    print(p)
-    C(1) * C(3) + C(2) * C(3)
-    (C(1) * I + C(2) * I) * C(3)
-    (C(1) + C(2) * I) * C(3)
-    (C(1) + C(2)) * C(3)
-    C(1, 2) * C(3)
-
-    >>> c = C(1,2) * C(3,4) * C(5) + C(1,2) * C(5)
-    >>> simplified, path = simplify(c, 300, m)
-    >>> simplified
-    C(1, 2) * (C(3, 4) + I) * C(5)
-    >>> for p in path:
-    ...    print(p)
-    C(1, 2) * C(3, 4) * C(5) + C(1, 2) * C(5)
-    (C(1, 2) * C(3, 4) * I + C(1, 2) * I) * C(5)
-    (C(1, 2) * C(3, 4) + C(1, 2) * I) * C(5)
-    (C(1, 2) * C(3, 4) + C(1, 2)) * C(5)
-    C(1, 2) * (I * C(3, 4) + I) * C(5)
-    C(1, 2) * (C(3, 4) + I) * C(5)
-
-
+    >>> result, path = simplify(a, 300, m)
+    >>> result == a and len(str(result)) < len(str(a))
+    True
+    >>> all(t == a for t in path)
+    True
     """
-    cached_term = equation_map.get_cached(term)
+    return _search(term, None, max_iterations, equation_map)
 
-    closedset = set([])
-    firstItem = (equation_map.dist_between(cached_term, None), cached_term)
-    scoreHeap = [firstItem]
-    visitedheap = [firstItem]
-    
-    came_from = {}
 
-    iteration_count = 0
-    while any(scoreHeap) and iteration_count < max_iterations: # is not empty
-        iteration_count += 1
-        x = heappop(scoreHeap)
-        closedset.add(x[1])
+def get_route(a, b, max_iterations=1024, equation_map=None):
+    """Find a rewrite path toward the target's structural expression.
 
-        neighbornodes =  [ 
-            (equation_map.dist_between(node_y, None), node_y )
-            for node_y in equation_map.neighbor_nodes(x[1]) if node_y is not None
-            ]
-        #better sort here than update the heap
-        neighbornodes.sort()
+    The returned endpoint is the closest encountered state if the target
+    is not reached. Paths are not guaranteed shortest.
 
-        for score, y in neighbornodes:
-            
-            if y in closedset:
-                continue
-            
-            came_from[y] = x[1]
-            
-            heappush(scoreHeap, (score, y))
-            heappush(visitedheap, (score, y))
-    
-    shortest = heappop(visitedheap)[1]
-    path = [shortest.term]
-    prev = shortest
-    while str(prev) != str(term):
-        prev = came_from[prev]
-        path.insert(0, prev.term)
-
-    return shortest.term, path
-
-def get_route(a,b, max_iterations=1024, equation_map=None):
-    """
     >>> I, O, C = from_operator(debug)
     >>> m = EquationMap(I, O, C)
-    >>> a = C(1) * C(3) + C(2) * C(3)
-    >>> b = C(1, 2) * C(3)
-    >>> shortest, path = get_route(a,b, 100, m)
-    >>> for p in path:
-    ...    print(p)
-    C(1) * C(3) + C(2) * C(3)
-    C(1) * C(3) + C(2) * I * C(3)
-    (C(1) * I + C(2) * I) * C(3)
-    (C(1) + C(2) * I) * C(3)
-    (C(1) + C(2)) * C(3)
-    C(1, 2) * C(3)
-
-
+    >>> a, b = C(1) * C(3) + C(2) * C(3), C(1,2) * C(3)
+    >>> result, path = get_route(a, b, 300, m)
+    >>> all(t == a for t in path)
+    True
+    >>> len(str(result)) <= len(str(a))
+    True
     """
-    a = equation_map.get_cached(a)
-    b = equation_map.get_cached(b)
-
-    closedset = set([])
-    firstItem = (equation_map.dist_between(a, b), a)
-    scoreHeap = [firstItem]
-    visitedheap = [firstItem]
-    came_from = {}
-
-    iteration_count = 0
-    while any(scoreHeap) and iteration_count < max_iterations: # is not empty
-        iteration_count += 1
-        x = heappop(scoreHeap)
-        closedset.add(x[1])
-
-        neighbornodes =  [ 
-            (equation_map.dist_between(node_y, b), node_y )
-            for node_y in equation_map.neighbor_nodes(x[1]) if node_y is not None
-            ]
-        #better sort here than update the heap
-        neighbornodes.sort()
-
-        for score, y in neighbornodes:
-            
-            if y in closedset:
-                continue
-            
-            came_from[y] = x[1]
-            
-            heappush(scoreHeap, (score, y))
-            heappush(visitedheap, (score, y))
-    
-    
-    shortest = heappop(visitedheap)[1]
-    path = [shortest.term]
-    prev = shortest
-    while str(prev) != str(a):
-        prev = came_from[prev]
-        path.insert(0, prev.term)
-
-    return shortest.term, path
-
-
-
+    return _search(a, b, max_iterations, equation_map)

@@ -19,10 +19,12 @@ if __name__ == '__main__':
         'get_route': category_equations.get_route,
         'TermIs': category_equations.TermIs}
     
-    doctest.testfile(filename="operation.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="category.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="__init__.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="term.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="analysis.py", module_relative=True, package=category_equations, globs=globs)
+    failures = 0
+    failures += doctest.testfile(filename="operation.py", module_relative=True, package=category_equations, globs=globs).failed
+    failures += doctest.testfile(filename="category.py", module_relative=True, package=category_equations, globs=globs).failed
+    failures += doctest.testfile(filename="__init__.py", module_relative=True, package=category_equations, globs=globs).failed
+    failures += doctest.testfile(filename="term.py", module_relative=True, package=category_equations, globs=globs).failed
+    failures += doctest.testfile(filename="analysis.py", module_relative=True, package=category_equations, globs=globs).failed
 
     
+    raise SystemExit(bool(failures))
