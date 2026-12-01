@@ -584,6 +584,7 @@ class EquationMap:
         True
         >>> m.get_cached(C(1,2)) in nodes
         True
+
         """
         x = self.get_cached(x)
         seen = {x}
@@ -666,6 +667,7 @@ def simplify(term: IEquationTerm, max_iterations=1024, equation_map=None):
     True
     >>> all(t == a for t in path)
     True
+
     """
     return _search(term, None, max_iterations, equation_map)
 
@@ -684,5 +686,6 @@ def get_route(a, b, max_iterations=1024, equation_map=None):
     True
     >>> len(str(result)) <= len(str(a))
     True
+
     """
     return _search(a, b, max_iterations, equation_map)
