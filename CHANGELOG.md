@@ -10,3 +10,5 @@
 - Correct the doctest runner's exit status and add regression tests.
 
 No claim of a global optimum or benchmarked speedup is made. Terms must not be mutated while cached or used as hash keys. PyPI publishing is separate from this source version bump.
+
+- Preserve executable worked examples, full intermediate rewrite paths, neighbor enumeration and the distinction between printed and structural equality in the documentation.

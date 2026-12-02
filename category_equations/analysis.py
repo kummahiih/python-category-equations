@@ -585,6 +585,44 @@ class EquationMap:
         >>> m.get_cached(C(1,2)) in nodes
         True
 
+        The actual neighbors, in rule order, illustrate identity insertion,
+        operand swapping and adder combination:
+
+        >>> for node in nodes:
+        ...     print(node)
+        C(1, 2)
+        C(2) + C(1)
+        (C(1) + C(2)) * I
+        C(1) * I + C(2)
+        C(1) + C(2) * I
+        I * (C(1) + C(2))
+        I * C(1) + C(2)
+        C(1) + I * C(2)
+
+        >>> nodes = list(m.neighbor_nodes(C(1) * C(2)))
+        >>> for node in nodes:
+        ...     print(node)
+        C(1) * I * C(2)
+        C(1) * I * C(2)
+        C(1) * C(2) * I
+        I * C(1) * C(2)
+
+        The first two neighbors have different parenthesization, which the
+        printer omits. They are distinct rewrite states but equal graphs:
+
+        >>> nodes[0] == nodes[1]
+        False
+        >>> nodes[0].term == nodes[1].term
+        True
+        >>> print(nodes[0].term.processed_term.sink)
+        C(1)
+        >>> print(nodes[0].term.processed_term.source)
+        I * C(2)
+        >>> print(nodes[1].term.processed_term.sink)
+        C(1) * I
+        >>> print(nodes[1].term.processed_term.source)
+        C(2)
+
         """
         x = self.get_cached(x)
         seen = {x}
@@ -662,10 +700,44 @@ def simplify(term: IEquationTerm, max_iterations=1024, equation_map=None):
     >>> I, O, C = from_operator(debug)
     >>> m = EquationMap(I, O, C)
     >>> a = C(1) + C(2)
-    >>> result, path = simplify(a, 300, m)
-    >>> result == a and len(str(result)) < len(str(a))
+    >>> simplify(a, 300, m)
+    (C(1, 2), [C(1) + C(2), C(1, 2)])
+
+    Factoring a common destination:
+
+    >>> b = C(1) * C(3) + C(2) * C(3)
+    >>> simplified, path = simplify(b, 100, m)
+    >>> simplified
+    C(1, 2) * C(3)
+    >>> for p in path:
+    ...     print(p)
+    C(1) * C(3) + C(2) * C(3)
+    (C(1) * I + C(2) * I) * C(3)
+    (C(1) + C(2) * I) * C(3)
+    (C(1) + C(2)) * C(3)
+    C(1, 2) * C(3)
+    >>> all(p == b for p in path)
     True
-    >>> all(t == a for t in path)
+
+    Factoring a common source and destination. The initial reassociation
+    is a distinct rewrite even though its printed form is unchanged:
+
+    >>> c = C(1,2) * C(3,4) * C(5) + C(1,2) * C(5)
+    >>> simplified, path = simplify(c, 300, m)
+    >>> simplified
+    C(1, 2) * (C(3, 4) + I) * C(5)
+    >>> for p in path:
+    ...     print(p)
+    C(1, 2) * C(3, 4) * C(5) + C(1, 2) * C(5)
+    C(1, 2) * C(3, 4) * C(5) + C(1, 2) * C(5)
+    C(1, 2) * (I * C(3, 4) * C(5) + I * C(5))
+    C(1, 2) * (C(3, 4) * C(5) + I * C(5))
+    C(1, 2) * (C(3, 4) * C(5) + C(5))
+    C(1, 2) * (C(3, 4) * I + I) * C(5)
+    C(1, 2) * (C(3, 4) + I) * C(5)
+    >>> m.get_cached(path[0]) == m.get_cached(path[1])
+    False
+    >>> all(p == c for p in path)
     True
 
     """
@@ -676,15 +748,32 @@ def get_route(a, b, max_iterations=1024, equation_map=None):
     """Find a rewrite path toward the target's structural expression.
 
     The returned endpoint is the closest encountered state if the target
-    is not reached. Paths are not guaranteed shortest.
+    is not reached. Paths are not guaranteed shortest. The default score
+    is the maximum printed length minus the shared-prefix length.
 
     >>> I, O, C = from_operator(debug)
     >>> m = EquationMap(I, O, C)
-    >>> a, b = C(1) * C(3) + C(2) * C(3), C(1,2) * C(3)
-    >>> result, path = get_route(a, b, 300, m)
-    >>> all(t == a for t in path)
+    >>> a = C(1) * C(3) + C(2) * C(3)
+    >>> b = C(1, 2) * C(3)
+    >>> result, path = get_route(a, b, 100, m)
+    >>> result
+    C(1, 2) * C(3)
+    >>> for p in path:
+    ...     print(p)
+    C(1) * C(3) + C(2) * C(3)
+    (C(1) * I + C(2) * I) * C(3)
+    (C(1) + C(2) * I) * C(3)
+    (C(1) + C(2)) * C(3)
+    C(1, 2) * C(3)
+    >>> m.get_cached(result) == m.get_cached(b)
     True
-    >>> len(str(result)) <= len(str(a))
+    >>> all(p == a for p in path)
+    True
+
+    The individual steps can be verified against the neighbor generator:
+
+    >>> all(m.get_cached(y) in list(m.neighbor_nodes(x))
+    ...     for x, y in zip(path, path[1:]))
     True
 
     """
