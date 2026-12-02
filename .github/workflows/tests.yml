@@ -15,3 +15,24 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m unittest -v test_regressions
       - run: python tests.py
+      - name: Show documented rewrite traces
+        run: |
+          python - <<'PY'
+          from category_equations import from_operator, debug, EquationMap, simplify, get_route
+          I,O,C = from_operator(debug)
+          m = EquationMap(I,O,C)
+          for term in (C(1)+C(2), C(1)*C(2)):
+              print("NEIGHBORS", term)
+              for node in m.neighbor_nodes(term):
+                  print(node)
+          for term, budget in ((C(1)*C(3)+C(2)*C(3),100),(C(1,2)*C(3,4)*C(5)+C(1,2)*C(5),300)):
+              result,path = simplify(term,budget,m)
+              print("SIMPLIFY", result)
+              for p in path:
+                  print(p)
+          a,b=C(1)*C(3)+C(2)*C(3),C(1,2)*C(3)
+          result,path=get_route(a,b,100,m)
+          print("ROUTE", result)
+          for p in path:
+              print(p)
+          PY
