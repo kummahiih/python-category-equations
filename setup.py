@@ -4,16 +4,14 @@
 """
 
 from setuptools import setup
-import category_equations
+from pathlib import Path
 
-README = category_equations.from_operator.__doc__
-
-with open('README.md', 'wt') as readme_file:
-    readme_file.write(README)
+# Read the published documentation without overwriting it on build.
+README = Path(__file__).with_name('README.md').read_text(encoding='utf-8')
 
 setup(
     name='python-category-equations',
-    version='0.7.4',
+    version='1.0.0',
     description='python-category-equations',
     long_description=README,
     license="MIT",

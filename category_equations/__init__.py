@@ -237,7 +237,10 @@ Note that the comparison won't work without the O -term because the sinks differ
 
 ## Equation solving and minimizations
 
-The module contains also (quite inefficient) simplify -method, which can be used to expression minimization:
+The module contains a bounded best-first rewrite search called `simplify`.
+It tries to minimize the printed length of a category expression while
+preserving its sinks, sources and connections. It returns the best
+expression encountered and the actual sequence of rewrites:
 
     >>> I, O, C = from_operator(debug)
     >>> m = EquationMap(I, O, C)
@@ -245,35 +248,81 @@ The module contains also (quite inefficient) simplify -method, which can be used
     >>> simplify(a, 300, m)
     (C(1, 2), [C(1) + C(2), C(1, 2)])
 
+Factoring a shared destination uses identity terms to expose the common
+factor. The identities are subsequently removed and the adders combined:
+
     >>> b = C(1) * C(3) + C(2) * C(3)
     >>> simplified, path = simplify(b, 100, m)
     >>> simplified
     C(1, 2) * C(3)
     >>> for p in path:
-    ...    print(p)
+    ...     print(p)
     C(1) * C(3) + C(2) * C(3)
     (C(1) * I + C(2) * I) * C(3)
     (C(1) + C(2) * I) * C(3)
     (C(1) + C(2)) * C(3)
     C(1, 2) * C(3)
+    >>> all(p == b for p in path)
+    True
 
+A more involved example factors both a shared source and a shared
+destination, leaving an optional middle term represented by `I`:
 
-For proofs use the `get_route`:
+    >>> c = C(1,2) * C(3,4) * C(5) + C(1,2) * C(5)
+    >>> simplified, path = simplify(c, 300, m)
+    >>> simplified
+    C(1, 2) * (C(3, 4) + I) * C(5)
+    >>> for p in path:
+    ...     print(p)
+    C(1, 2) * C(3, 4) * C(5) + C(1, 2) * C(5)
+    C(1, 2) * C(3, 4) * C(5) + C(1, 2) * C(5)
+    C(1, 2) * (I * C(3, 4) * C(5) + I * C(5))
+    C(1, 2) * (C(3, 4) * C(5) + I * C(5))
+    C(1, 2) * (C(3, 4) * C(5) + C(5))
+    C(1, 2) * (C(3, 4) * I + I) * C(5)
+    C(1, 2) * (C(3, 4) + I) * C(5)
+    >>> m.get_cached(path[0]) == m.get_cached(path[1])
+    False
+    >>> all(p == c for p in path)
+    True
 
-    >>> I, O, C = from_operator(debug)
-    >>> m = EquationMap(I, O, C)
+The first two lines of that trace print identically, but they have different
+expression trees: the second is a reassociation of the first. The printer
+omits associative parentheses. The rewrite cache deliberately distinguishes
+those trees, even though graph equality and the printed string agree.
+
+For proofs use `get_route`, which returns the closest encountered expression
+to the requested target and the actual intermediate steps:
+
     >>> a = C(1) * C(3) + C(2) * C(3)
     >>> b = C(1, 2) * C(3)
-    >>> shortest, path = get_route(a,b, 100, m)
+    >>> result, path = get_route(a, b, 100, m)
+    >>> result
+    C(1, 2) * C(3)
     >>> for p in path:
-    ...    print(p)
+    ...     print(p)
     C(1) * C(3) + C(2) * C(3)
-    C(1) * C(3) + C(2) * I * C(3)
     (C(1) * I + C(2) * I) * C(3)
     (C(1) + C(2) * I) * C(3)
     (C(1) + C(2)) * C(3)
     C(1, 2) * C(3)
+    >>> m.get_cached(result) == m.get_cached(b)
+    True
+    >>> all(p == a for p in path)
+    True
 
+The iteration budget counts distinct expanded expression trees. The default
+heuristic for `simplify` is printed length; for `get_route` it is the
+maximum printed length minus the shared-prefix length. Each state is queued
+at most once, and its first parent is recorded. Reaching the exact target
+tree stops `get_route`. A bounded search may return a different expression
+if the budget is exhausted. Neither global minimality nor a shortest proof
+is guaranteed; the examples above show the actual current rewrite paths.
+
+Version 1.0 uses graph-semantic hashing and structural rewrite-state keys.
+Treat terms and their endpoint/operation sets as immutable while cached or
+used as dictionary keys. Distinct states with equal graphs remain available
+to the search, since later rewrites can depend on their syntax.
 
     """
 

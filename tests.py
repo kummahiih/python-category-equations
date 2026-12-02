@@ -1,28 +1,35 @@
-if __name__ == '__main__':
-    import doctest
-    import category_equations
+"""Run all package doctests and the public README examples."""
+import doctest
+import importlib
+import pkgutil
+from pathlib import Path
+import category_equations
 
-    # by importing these here, there might be some import errors left..
-    globs = {
-        'debug': category_equations.debug,
-        'from_operator': category_equations.from_operator,
-        'OperationsSet': category_equations.OperationsSet,
-        'Category': category_equations.Category,
-        'CategoryOperations': category_equations.CategoryOperations,
-        'ProcessedTerm': category_equations.ProcessedTerm,
-        'IEquationTerm': category_equations.IEquationTerm,
-        'EquationTerm': category_equations.EquationTerm,
-        'Get': category_equations.Get,
-        'Equal': category_equations.Equal,
-        'EquationMap': category_equations.EquationMap,
-        'simplify': category_equations.simplify,
-        'get_route': category_equations.get_route,
-        'TermIs': category_equations.TermIs}
-    
-    doctest.testfile(filename="operation.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="category.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="__init__.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="term.py", module_relative=True, package=category_equations, globs=globs)
-    doctest.testfile(filename="analysis.py", module_relative=True, package=category_equations, globs=globs)
 
-    
+def main():
+    # Keep the interactive documentation namespace available to all modules.
+    globs = {name: getattr(category_equations, name)
+             for name in category_equations.__all__}
+    modules = [category_equations]
+    modules.extend(importlib.import_module(info.name)
+                   for info in pkgutil.walk_packages(
+                       category_equations.__path__, category_equations.__name__ + "."))
+    failures = attempted = 0
+    for module in modules:
+        result = doctest.testmod(module, extraglobs=globs)
+        print("{}: {} examples, {} failures".format(
+            module.__name__, result.attempted, result.failed))
+        failures += result.failed
+        attempted += result.attempted
+
+    readme = Path(__file__).with_name("README.md")
+    result = doctest.testfile(str(readme), module_relative=False, globs=globs)
+    print("README.md: {} examples, {} failures".format(result.attempted, result.failed))
+    failures += result.failed
+    attempted += result.attempted
+    print("Total: {} examples, {} failures".format(attempted, failures))
+    return int(bool(failures or not attempted))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
