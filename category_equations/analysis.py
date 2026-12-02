@@ -236,6 +236,84 @@ class Get:
 
 class Equal:
     @staticmethod
+    def factor_diagram(term, I, O, C):
+        """Recover simple chains or single-layer diamonds from frozen edges.
+
+        This is a semantic reconstruction, not an elementary rewrite.
+        Only ordinary vertices and nonliteral input terms are considered.
+        Both exposed endpoint sets and graph equality are checked, so
+        subtraction and termination are never silently discarded.
+
+        >>> I, O, C = from_operator(debug)
+        >>> a = C(1)*(C(2,3)+I)*C(4)
+        >>> b = C(1)*(C(3)+I)*C(4)
+        >>> s = a-b + C(1)*O + O*C(4)
+        >>> Equal.factor_diagram(s,I,O,C)
+        C(1) * C(2) * C(4)
+        >>> Equal.factor_diagram(C(1)*C(2)*C(4)+C(1)*C(4),I,O,C)
+        C(1) * (C(2) + I) * C(4)
+        >>> Equal.factor_diagram(s*O,I,O,C)
+        C(1) * C(2) * C(4) * O
+        >>> Equal.factor_diagram(C(1)*C(2)+C(3)*C(4),I,O,C) is None
+        True
+
+        """
+        from .category import Category
+        from .term import Zero
+        from functools import reduce
+        from operator import mul
+
+        if isinstance(term, (Identity, Zero)):
+            return None
+        edges = {(e.source, e.sink) for e in term.operations}
+        if not edges:
+            return None
+        vertices = {v for e in edges for v in e}
+        if any(isinstance(v, Category) for v in vertices | term.sinks | term.sources):
+            return None
+        incoming = {v: set() for v in vertices}
+        outgoing = {v: set() for v in vertices}
+        for a,b in edges:
+            outgoing[a].add(b)
+            incoming[b].add(a)
+        starts = [v for v in vertices if not incoming[v]]
+        ends = [v for v in vertices if not outgoing[v]]
+        if len(starts) != 1 or len(ends) != 1:
+            return None
+        first, last = starts[0], ends[0]
+        if first == last:
+            return None
+        candidate = None
+        # A simple directed path, with no cycle or disconnected component.
+        path = [first]
+        while len(outgoing[path[-1]]) == 1:
+            nxt = next(iter(outgoing[path[-1]]))
+            if nxt in path:
+                break
+            path.append(nxt)
+        if path[-1] == last and len(path) == len(vertices) and len(edges) == len(path)-1:
+            candidate = reduce(mul, (C(v) for v in path))
+        else:
+            middle = vertices - {first,last}
+            expected = {(first,v) for v in middle} | {(v,last) for v in middle}
+            bypass = (first,last) in edges
+            if middle and edges == expected | ({(first,last)} if bypass else set()):
+                center = C(*middle)
+                if bypass:
+                    center = center + I
+                candidate = C(first)*center*C(last)
+        if candidate is None:
+            return None
+        if not term.sinks:
+            candidate = O*candidate
+        if not term.sources:
+            candidate = candidate*O
+        if (candidate == term and candidate.is_identity() == term.is_identity()
+                and candidate.is_zero() == term.is_zero()):
+            return candidate
+        return None
+
+    @staticmethod
     def sink_out(term: IEquationTerm, I: Identity) -> IEquationTerm:
         """
         >>> I, O, C = from_operator(debug)
@@ -496,7 +574,7 @@ class EquationMapItem:
 
 
 class EquationMap:
-    def __init__(self, I, O, C, manipulations: list = None):
+    def __init__(self, I, O, C, manipulations: list = None, structural=False):
         """
         >>> I, O, C = from_operator(debug)
         >>> a = C(1) + C(2)
@@ -519,6 +597,9 @@ class EquationMap:
                 lambda term: Equal.source_out(term, I)]
         else:
             self.manipulations = manipulations
+        if structural:
+            self.manipulations = list(self.manipulations) + [
+                lambda term: Equal.factor_diagram(term, I, O, C)]
         self._node_cache = {}
     
     def get_cached(self, x):

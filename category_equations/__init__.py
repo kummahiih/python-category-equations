@@ -324,6 +324,35 @@ Treat terms and their endpoint/operation sets as immutable while cached or
 used as dictionary keys. Distinct states with equal graphs remain available
 to the search, since later rewrites can depend on their syntax.
 
+## Structural diagram reconstruction (opt-in)
+
+The default eight rewrite rules and their documented traces are unchanged.
+Use `EquationMap(I, O, C, structural=True)` to add semantic reconstruction
+of a simple chain or a one-layer refinement diamond. This is a checked
+equivalence step, not a sequence of elementary algebraic rewrites. For
+example, removing an optional branch and restoring the interfaces gives:
+
+    >>> I, O, C = from_operator(debug)
+    >>> a = C(1)*(C(2,3)+I)*C(4)
+    >>> b = C(1)*(C(3)+I)*C(4)
+    >>> s = a-b+C(1)*O+O*C(4)
+    >>> Equal.factor_diagram(s,I,O,C)
+    C(1) * C(2) * C(4)
+    >>> m = EquationMap(I,O,C,structural=True)
+    >>> result, path = simplify(s,1,m)
+    >>> print(result)
+    C(1) * C(2) * C(4)
+    >>> len(path)
+    2
+    >>> print(path[-1])
+    C(1) * C(2) * C(4)
+    >>> result == s
+    True
+
+The rule uses frozen connections and verifies the actual sinks and sources,
+including termination with O. It declines unsupported graph shapes and
+category-valued vertices; it does not claim general graph minimization.
+
     """
 
     _I, _O = get_I_and_O(operation)

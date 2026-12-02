@@ -1,4 +1,5 @@
 import unittest
+from category_equations import Equal
 from category_equations import from_operator, EquationMap, Get, simplify, get_route
 
 
@@ -87,6 +88,27 @@ class SearchRegressions(unittest.TestCase):
         self.assertEqual(len(m.expanded), len(set(m.expanded)))
         self.assertLessEqual(len(m.expanded), 20)
 
+
+
+
+class StructuralDiagramTests(unittest.TestCase):
+    def test_subtraction_and_optional_refinement(self):
+        I,O,C = from_operator(lambda a,b: None)
+        term = C(1)*(C(2,3)+I)*C(4)-C(1)*(C(3)+I)*C(4)+C(1)*O+O*C(4)
+        target = C(1)*C(2)*C(4)
+        m = EquationMap(I,O,C,structural=True)
+        self.assertIn(m.get_cached(target),list(m.neighbor_nodes(term)))
+        result,path = simplify(term,1,m)
+        self.assertEqual(m.get_cached(result),m.get_cached(target))
+        self.assertTrue(all(p == term for p in path))
+        self.assertEqual(Equal.factor_diagram(term*O,I,O,C),target*O)
+        self.assertEqual(Equal.factor_diagram(O*term,I,O,C),O*target)
+        self.assertEqual(Equal.factor_diagram(C(1)*C(2)*C(4)+C(1)*C(4),I,O,C), C(1)*(C(2)+I)*C(4))
+
+    def test_reject_incompatible_boundaries_and_disconnected_graph(self):
+        I,O,C = from_operator(lambda a,b: None)
+        for term in (I,O,C(1)*C(2)+C(2)*C(3),C(1)*C(2)+C(3)*C(4),C(1)*C(2)*C(1),C(I)*C(1)):
+            self.assertIsNone(Equal.factor_diagram(term,I,O,C))
 
 if __name__ == '__main__':
     unittest.main()
