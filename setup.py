@@ -11,7 +11,7 @@ README = Path(__file__).with_name('README.md').read_text(encoding='utf-8')
 
 setup(
     name='python-category-equations',
-    version='1.0.0',
+    version='1.1.0',
     description='python-category-equations',
     long_description=README,
     license="MIT",

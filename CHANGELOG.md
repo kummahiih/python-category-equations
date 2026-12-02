@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Add opt-in structural chain/diamond reconstruction with endpoint checks; default rewrite rules unchanged.
+
+
 ## 1.0.0
 
 - Hash graph semantics consistently with equality, including identities.
